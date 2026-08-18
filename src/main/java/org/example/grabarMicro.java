@@ -49,10 +49,18 @@ public class grabarMicro {
                 int bytesLeidos = microphone.read(buffer,0, buffer.length);
 
                 if (bytesLeidos > 0){
+
                     if (recognizer.acceptWaveForm(buffer,bytesLeidos)) {
                         String resultadoJson = recognizer.getResult();
-                        if (onTextoReconocido != null) {
-                            onTextoReconocido.accept(resultadoJson);
+
+                        if (procesarTexto(resultadoJson)) {
+                            break;
+
+                        } else {
+                            String parcialJson = recognizer.getPartialResult();
+                            if (procesarTexto(parcialJson)) {
+                                break;
+                            }
                         }
                     }
                 }

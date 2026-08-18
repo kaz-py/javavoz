@@ -1,52 +1,105 @@
 package org.example;
 
 import javax.sound.sampled.*;
+import javax.xml.crypto.Data;
+
+import org.vosk.LibVosk;
+import org.vosk.LogLevel;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 
+import java.io.IOException;
+import java.util.Locale;
+import java.util.function.Consumer;
+
 public class grabarMicro {
-    public static void main(String[] args) throws Exception {
-        // iniciamos el formato del micro
-        AudioFormat formato = new AudioFormat(16000f, 16, 1, true, false);
-        DataLine.Info info = new DataLine.Info(TargetDataLine.class, formato);
+    private Model model;
+    private Recognizer recognizer;
+    private TargetDataLine microphone;
+    private volatile boolean escuchando = false;
 
-        // verificamos si soporta la linea de audio
-        if (!AudioSystem.isLineSupported(info)) {
-            System.out.println("Formato no soportado por el mixer default.");
-            return;
-        }
+    private Consumer<String> onTextoReconocido;
+    private Runnable onApagadoDetectado;
 
-        // detectamos el target y iniciamos el microfono
-        TargetDataLine linea = (TargetDataLine) AudioSystem.getLine(info);
-        linea.open(formato);
-        linea.start();
-        //esperamos
-        Thread.sleep(500);
-
-        // cargamos el modelo de reconocimiento
-        Model model = new Model("vosk-model-es-0.42");
-        Recognizer recognizer = new Recognizer(model, 16000f);
-
-        //damos la indicacion y guardamos el audio en una lista de bytes
-        System.out.println("Habla ahora (grabando 10 segundos)...");
-        byte[] chunk = new byte[4096];
-        long finEn = System.currentTimeMillis() + 10000;
-
-        //leemos cada linea de los chunks y lo agregamos al reconocimiento si hay algun dato
-        while (System.currentTimeMillis() < finEn) {
-            int leidos = linea.read(chunk, 0, chunk.length);
-            if (leidos > 0) recognizer.acceptWaveForm(chunk, leidos);
-        }
-
-        // paramos el micro
-        linea.stop();
-        linea.close();
-
-        // escribimos el texto reconocido
-        System.out.println("Texto reconocido:");
-        System.out.println(recognizer.getFinalResult());
-
-        recognizer.close();
-        model.close();
+    public grabarMicro(String rutaModelo) throws IOException {
+        LibVosk.setLogLevel(LogLevel.WARNINGS);
+        this.model = new Model(rutaModelo);
+        this.recognizer = new Recognizer(model, 16000f);
     }
+
+    public void setOnTextoReconocido(Consumer<String> onTextoReconocido) {
+        this.onTextoReconocido = onTextoReconocido;
+    }
+    public void setOnApagadoDetectado(Runnable listener) {
+        this.onApagadoDetectado = listener;
+    }
+    public  void iniciarEscucha() throws Exception {
+        escuchando = true;
+        try{
+
+            AudioFormat format = new AudioFormat(16000.0f, 16, 1, true, false);
+            DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
+            microphone = (TargetDataLine) AudioSystem.getLine(info);
+            microphone.open(format);
+            microphone.start();
+
+            byte[] buffer = new byte[4096];
+
+            while (escuchando){
+                int bytesLeidos = microphone.read(buffer,0, buffer.length);
+
+                if (bytesLeidos > 0){
+                    if (recognizer.acceptWaveForm(buffer,bytesLeidos)) {
+                        String resultadoJson = recognizer.getResult();
+                        if (onTextoReconocido != null) {
+                            onTextoReconocido.accept(resultadoJson);
+                        }
+                    }
+                }
+            }
+        } catch (LineUnavailableException e) {
+             e.printStackTrace();
+        } finally {
+            detenerYLiberar();
+        }
+    }
+
+    private boolean procesarTexto(String json){
+        if (json == null || json.isEmpty()) {
+            return false;
+        }
+
+        String textoLimpio = json.toLowerCase();
+
+        if (onTextoReconocido != null) {
+            onTextoReconocido.accept(json);
+        }
+
+        if (textoLimpio.contains("apagar")) {
+            if (onApagadoDetectado != null) {
+                escuchando = false;
+                onApagadoDetectado.run();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    public void detenerYLiberar(){
+        escuchando = false;
+
+        if (microphone != null) {
+            microphone.stop();
+            microphone.close();
+        }
+
+        if (recognizer != null){
+            recognizer.close();
+        }
+
+        if (model != null){
+            model.close();
+        }
+    }
+
 }
